@@ -8,7 +8,7 @@ Strona z warstwą tekstową -> czytana wprost (sam PyMuPDF, bez Tesseractu).
 Strona-skan               -> OCR przez Tesseract (język polski).
 Skan obrócony             -> auto-wykrycie orientacji (OSD) i obrót przed OCR.
 
-Zależności: pip install pymupdf            (PDF natywny — wystarczy)
+Zależności: pip install "PyMuPDF>=1.24.3"  (PDF natywny — wystarczy)
             pip install pytesseract pillow  + Tesseract z danymi 'pol' i 'osd' (skany)
 
 CLI:  python ocr.py akta.pdf akta.txt

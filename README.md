@@ -28,7 +28,7 @@ pip install presidio-analyzer spacy python-docx
 python -m spacy download pl_core_news_lg
 
 # OCR (skany PDF) — opcjonalnie:
-pip install pymupdf pytesseract pillow
+pip install "PyMuPDF>=1.24.3" pytesseract pillow
 #  + Tesseract z danymi 'pol' i 'osd' (Windows: build UB-Mannheim; Linux: apt install tesseract-ocr tesseract-ocr-pol)
 
 # UI (opcjonalnie):
@@ -69,6 +69,10 @@ streamlit run ui.py
 ```
 
 > Ścieżka do Tesseracta: ustaw `TESSERACT_CMD` (env), albo zostaw domyślną (Windows). Na Linux/macOS `tesseract` w PATH wystarcza.
+
+## Testy
+
+`python -m unittest` sprawdza reguły, wbudowane rozpoznawacze Presidio i odwracalność mapy bez pobierania modelu. Jeśli w środowisku jest zainstalowany `pl_core_news_lg`, uruchamia także testy z tym modelem. Inny zainstalowany model można wybrać poleceniem `SPACY_MODEL=pl_core_news_md python -m unittest`.
 
 ## Built on / Stack
 

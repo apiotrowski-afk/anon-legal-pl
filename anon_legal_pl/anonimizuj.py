@@ -1,9 +1,10 @@
-# Modified for Odwołania2JSON. Upstream: anon-legal-pl, Apache-2.0.
 """Polish Presidio recognizers from anon-legal-pl."""
 
 import re
 from bisect import bisect_right
 from collections.abc import Iterable
+from heapq import heappop, heappush
+from itertools import pairwise
 
 # ───────────────────────── walidatory (zweryfikowane) ─────────────────────────
 def _d(s): return re.sub(r"\D", "", s)
@@ -38,6 +39,8 @@ def regon_ok(r):
 # ───────────────────────── Presidio: analizator PL ─────────────────────────
 from presidio_analyzer import AnalyzerEngine, PatternRecognizer, Pattern
 from presidio_analyzer.nlp_engine import NlpEngineProvider
+from presidio_analyzer.predefined_recognizers import EmailRecognizer
+from tldextract import TLDExtract
 
 _ODSTEP = r"[^\S\r\n]*(?:\r?\n[^\S\r\n]*)?"
 _DYZYWIZ = r"[-‐‑–]"
@@ -45,9 +48,11 @@ _ETYKIETA_RACHUNKU = (
     r"(?:(?:nr\.?|numer)\s+(?:rachunku|konta)|z\s+rachunku|na\s+rachunek|rachunek(?:\s+(?:źródłowy|docelowy|bankowy|"
     r"nadawcy|odbiorcy|płatnika|beneficjenta|zleceniodawcy|obciążany|uznawany))?)"
 )
+_PO_ETYKIECIE_RACHUNKU = rf"(?<=\b{_ETYKIETA_RACHUNKU}{_ODSTEP}:?{_ODSTEP})"
+_NRB = rf"\d{{2}}(?:{_ODSTEP}\d{{4}}){{6}}(?!\w)"
 _IBAN_PL = (
-    rf"(?<!\w)(?:PL{_ODSTEP})?\d{{2}}(?:{_ODSTEP}\d{{4}}){{6}}(?!\w)"
-    rf"|(?<=\b{_ETYKIETA_RACHUNKU}{_ODSTEP}:?{_ODSTEP})(?:PL{_ODSTEP})?"
+    rf"(?<!\w)(?:PL{_ODSTEP}|{_PO_ETYKIECIE_RACHUNKU}){_NRB}"
+    rf"|{_PO_ETYKIECIE_RACHUNKU}(?:PL{_ODSTEP})?"
     rf"\d(?:{_ODSTEP}\d){{23}}(?!\w|{_ODSTEP}\d)"
 )
 _TED = rf"(?<![\w/-])(?:\d{{6,8}}{_DYZYWIZ}20\d{{2}}|20\d{{2}}\s*/\s*S\s*\d{{1,3}}\s*{_DYZYWIZ}\s*\d{{6,8}})(?![\w/-])"
@@ -58,7 +63,7 @@ _ETYKIETA_SPRAWY = (
     r"|(?:postępowani[eu]|przetargu)\s+nr\.?|w\s+przetargu|wewnętrzny\s+identyfikator|identyfikator\s+postępowania)"
 )
 _NUMER_SPRAWY = (
-    r"(?<![\w./@-])(?:[A-Z]{1,10}\.){1,3}\d{1,5}(?:\.\d{1,5}){0,3}\.20\d{2}"
+    r"(?<![\w./@-])(?-i:[A-Z]{1,10}\.){1,3}\d{1,5}(?:\.\d{1,5}){0,3}\.20\d{2}"
     r"(?:\.[A-Z]{1,6})?(?![\w/@-]|\.[A-Z0-9])"
     r"|(?<![\w./@-])(?-i:[A-Z]{2,12}(?:/[A-Z]{1,10}){0,2})/\d{1,8}/20\d{2}"
     r"(?![\w/@-]|\.[A-Z0-9])"
@@ -67,9 +72,9 @@ _NUMER_SPRAWY = (
 _ETYKIETA_TRANSAKCJI = r"(?:nr\.?|numer|identyfikator)\s+(?:transakcji(?:\s+operacji)?|operacji(?:\s+bankowej)?)"
 _NUMER_TRANSAKCJI = (
     r"\bCEN\d{13}\b"
-    rf"|(?<=\b{_ETYKIETA_TRANSAKCJI}{_ODSTEP}:?{_ODSTEP})"
+    rf"|(?<=\b{_ETYKIETA_TRANSAKCJI}\b{_ODSTEP}:?{_ODSTEP})"
     r"(?!(?:\d{4}[./-]\d{2}[./-]\d{2}|\d{2}[./-]\d{2}[./-]\d{4})(?![\w/-]))"
-    r"(?=[A-Z0-9._/-]*\d)[A-Z0-9]+(?:[._/-][A-Z0-9]+)*(?![\w/-])"
+    r"(?=(?:[A-Z]+[._/-])*[A-Z]*\d)[A-Z0-9](?:[A-Z0-9]|[._/-](?=[A-Z0-9])){5,}(?![\w/-])"
 )
 _SLOWO_PROPRIUM = r"(?-i:[A-ZĄĆĘŁŃÓŚŹŻ][^\W\d_]*(?:[-’'][A-ZĄĆĘŁŃÓŚŹŻ][^\W\d_]*)*)"
 _MIASTO = rf"{_SLOWO_PROPRIUM}(?:[ \t]+(?:nad|pod|w|{_SLOWO_PROPRIUM})){{0,3}}"
@@ -109,17 +114,35 @@ _FIRMA = (
     r"|(?<=\badres\s+do\s+korespondencji\s*:\s*)"
     rf"(?:{_NAZWA_FIRMY}|Kancelaria[^\r\n,:]{{2,90}}(?=,|\r?$))"
 )
+_ZNAK_TYTULU_CYTOWANEGO = r'[^„“”«»"\r\n]'
+# Etykieta nowego pola kończy tytuł. Dwukropek po cudzysłowie należy już do następnego pola.
+_KONTYNUACJA_TYTULU = r'\r?\n(?![ \t]*(?:\r?$|[^„“”«»":\r\n]{1,45}:))'
 _TYTUL_ZAMOWIENIA = (
     r"(?m)(?<=\b(?:pn\.|pod\s+nazwą|postępowani[aeu]|zamówieni[aeu]|tytuł\s+zamówienia)"
-    r"\s*:?\s*[„«])[^”»]{1,500}(?=[”»])"
+    r'\s*:?\s*[„“«"])'
+    rf'(?:(?:{_ZNAK_TYTULU_CYTOWANEGO}|{_KONTYNUACJA_TYTULU}){{1,500}}(?=[“”»"])'
+    rf'|{_ZNAK_TYTULU_CYTOWANEGO}+(?=\r?$))'
     r"|(?<=^[ \t]*tytuł[ \t]*:[ \t]*)[^\r\n]+"
     r"(?:\r?\n(?![ \t]*[^\r\n:]{1,45}:)[^\r\n]+){0,3}?(?=\r?\n[ \t]*opis[ \t]*:)"
-    r"|(?<=^[ \t]*tytuł zamówienia[ \t]*:[ \t]*)[^\r\n]+"
+    r'|(?<=^[ \t]*tytuł zamówienia[ \t]*:[ \t]*)(?![ \t]*[„“«"])[^\r\n]+'
     r"(?:\r?\n(?![ \t]*(?:nr\b|numer\b|[^\r\n:]{1,45}:|$))[^\r\n]+){0,3}"
     r"|(?<=^[ \t]*postępowanie[ \t]*\r?\n)(?-i:[A-ZĄĆĘŁŃÓŚŹŻ])[^\r\n]+"
     r"(?:\r?\n(?![ \t]*(?:nr\b|numer\b|[^\r\n:]{1,45}:|$))[^\r\n]+){0,3}?"
     r"(?=\r?\n[ \t]*(?:nr\.?|numer)[ \t]+[A-Z0-9])"
 )
+
+class RachunekBezEtykiety(PatternRecognizer):
+    def validate_result(self, pattern_text):
+        # Jeden podział mieści zawinięty rachunek. Więcej może połączyć wiersze tabeli.
+        return pattern_text.count("\n") <= 1
+
+
+class EmailOffline(EmailRecognizer):
+    _domeny = TLDExtract(suffix_list_urls=(), cache_dir=None)
+
+    def validate_result(self, pattern_text):
+        return bool(self._domeny(pattern_text).fqdn)
+
 
 class Walidowany(PatternRecognizer):
     """Pattern + suma kontrolna. Poprawna suma -> wynik 1.0.
@@ -150,6 +173,9 @@ def zbuduj_analizator(model="pl_core_news_lg"):
     }
     nlp = NlpEngineProvider(nlp_configuration=conf).create_engine()
     a = AnalyzerEngine(nlp_engine=nlp, supported_languages=["pl"])
+    # Wzorzec Presidio, z walidacją domen na liście dostarczonej w pakiecie.
+    a.registry.remove_recognizer("EmailRecognizer")
+    a.registry.add_recognizer(EmailOffline(supported_language="pl"))
 
     # 11 cyfr są na tyle charakterystyczne, że redaguję zawsze (też zepsute OCR-em).
     a.registry.add_recognizer(Walidowany(
@@ -168,6 +194,9 @@ def zbuduj_analizator(model="pl_core_news_lg"):
         supported_entity="PL_IBAN", supported_language="pl",
         patterns=[Pattern("iban", _IBAN_PL, 1.0)],
         context=["rachunek", "konto", "iban", "nr rachunku"]))
+    a.registry.add_recognizer(RachunekBezEtykiety(
+        supported_entity="PL_IBAN", supported_language="pl",
+        patterns=[Pattern("nrb", rf"(?<!\w){_NRB}", 1.0)]))
     a.registry.add_recognizer(PatternRecognizer(
         supported_entity="PL_SYGN", supported_language="pl",
         patterns=[Pattern("sygn", r"\b[IVXLC]+\s+[A-Z][a-zA-Z]{0,3}\s+\d+/\d{2,4}\b", 0.45)],
@@ -177,7 +206,7 @@ def zbuduj_analizator(model="pl_core_news_lg"):
         patterns=[Pattern("ulica",
             r"\b(?:ul\.|ulica|al\.|aleja|pl\.|plac|os\.|osiedle)\s+"
             r"[^\W\d_][^\W\d_’-]*(?:(?:[ \t]+[^\W\d_][^\W\d_’-]*){0,4}"
-            r"[ \t]+\d{1,4}[A-Za-z]?(?:/\d+)?(?![\w/-]))?", 0.6)]))
+            r"(?:[ \t]+|[ \t]*\r?\n[ \t]*)\d{1,4}[A-Za-z]?(?:/\d+)?(?![\w/-]))?", 0.6)]))
     # W polskich pismach etykieta rozróżnia telefon od daty i KRS od NIP-u.
     for typ, wzorzec in (
         ("PL_EMAIL", r"[\w.%+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}\b"),
@@ -239,45 +268,83 @@ _SAMODZIELNY_PODMIOT = re.compile(
     r"(?:gmina|miasto|powiat|fundacja|stowarzyszenie|spółdzielnia|parafia)[ \t]+\S",
     re.IGNORECASE,
 )
-_POWTARZANE_POLA = {"PL_NUMER_SPRAWY", "PL_TYTUL_ZAMOWIENIA", "PL_FIRMA", "PL_NIP", "PL_TRANSAKCJA", "PL_IBAN"}
+_POWTARZANE_NAZWY = {"PL_TYTUL_ZAMOWIENIA", "PL_FIRMA"}
+_POWTARZANE_POLA = _POWTARZANE_NAZWY | {"PL_NUMER_SPRAWY", "PL_NIP", "PL_TRANSAKCJA", "PL_IBAN"}
 _FORMATY_JEDNOZNACZNE = {"PL_IBAN", "PL_TED", "PL_BZP", "PL_TRANSAKCJA", "PL_WPIS_ZAWODOWY"}
+_ETYKIETY_DOKUMENTU = (
+    r"adw\.?|adwokat|adres(?:[ \t]+IP)?|bank|e-?mail|fax|KIO|MAC|UUID|URL|IP|numer|odwołującego|odwołującemu"
+    r"|nazwisko|pełnomocnicy|radca prawny|sp\.?|tel\.?|telefon|UE|ul\.?|wykonawcy|z o\.o\.?|zamawiającego|zamawiającemu"
+    r"|krajowa izba odwoławcza|krajowej izby odwoławczej|krajową izbą odwoławczą"
+)
 _NAGLOWKI = re.compile(
-    rf"^[ \t]*(?:pełnomocnictwo[ \t]+)?(?P<chronione>{_ROLE}|pełnomocnik|tytuł(?: zamówienia)?"
+    rf"(?:^|(?<=[,;|]))[ \t]*(?:pełnomocnictwo[ \t]+)?(?P<chronione>(?:{_ROLE}|pełnomocnik|tytuł(?: zamówienia)?"
     r"|kwota|identyfikator procedury|wewnętrzny identyfikator|nr klienta|data transakcji"
     rf"|{_ETYKIETA_SPRAWY}|{_ETYKIETA_TRANSAKCJI}|{_ETYKIETA_RACHUNKU}"
-    r"|numer (?:publikacji )?ogłoszenia|KRS|NIP|REGON|miejscowość)(?=[ \t]*:|[ \t]*$)"
+    r"|numer (?:publikacji )?ogłoszenia|KRS|NIP|REGON|miejscowość)(?:[ \t]*:|(?=[ \t]*\r?$)))"
+    rf"|(?:^|(?<=[,;|]))[ \t]*(?P<etykieta>(?:{_ETYKIETY_DOKUMENTU})[ \t]*:)"
     rf"|^[ \t]*(?P<tytul_dokumentu>{_TYTUL_DOKUMENTU}){_KONIEC_NAGLOWKA}"
-    r"|^[ \t]*(?P<numeracja>\d{1,2}(?:\.\d{1,2}){1,5}\.?)(?=[ \t]|$)",
+    r"|^[ \t]*(?P<adresat>(?:do[ \t]+)?prezesa?[ \t]+krajowej izby odwoławczej)[ \t]*\r?$",
     re.IGNORECASE | re.MULTILINE,
 )
 
-_ETYKIETY_DOKUMENTU = {
-    "adw", "adwokat", "adres", "bank", "e-mail", "email", "fax", "kio", "krs",
-    "mocodawca", "mocodawcy", "nip", "numer", "odwołujący", "odwołującego", "odwołującemu",
-    "pełnomocnik", "pełnomocnicy", "radca prawny", "regon", "sp", "tel", "telefon",
-    "ue", "ul", "wykonawca", "wykonawcy", "z o.o", "zamawiający", "zamawiającego",
-    "zamawiającemu", "krajowa izba odwoławcza", "krajowej izby odwoławczej",
-    "krajową izbą odwoławczą",
-}
+_NUMER_SEKCJI = r"\d{1,2}(?:\.\d{1,2}){1,5}"
+_NUMERACJA_SEKCJI = re.compile(
+    rf"\bIP(?:v[46])?(?:[ \t]+(?:serwera|hosta))?[ \t]*:?{_ODSTEP}(?P<adres_ip>{_NUMER_SEKCJI})(?!\w|\.\w)"
+    rf"|\b(?:sekcj[aię]|rozdział(?:u)?|punkt(?:u)?|pkt\.?)[ \t]+(?P<odeslanie>{_NUMER_SEKCJI})(?!\w|\.\w)"
+    rf"|^[ \t]*(?P<naglowek>{_NUMER_SEKCJI})(?=\.[ \t]+(?-i:[A-ZĄĆĘŁŃÓŚŹŻ])"
+    r"|\.?(?:[ \t]+|[ \t]*\r?\n[ \t]*)(?:tytuł|opis|przedmiot|nazwa|informacje|warunki|wymagania|zakres|część|treść)\b(?![ \t]*:))"
+    rf"|(?:^|(?<=[,:;]))[ \t]*(?P<wyliczenie>{_NUMER_SEKCJI})\.(?=[ \t]+[^\W\d_])",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _numeracja_sekcji(tekst):
+    trafienia = list(_NUMERACJA_SEKCJI.finditer(tekst))
+    znane = {m[m.lastgroup] for m in trafienia if m.lastgroup in {"odeslanie", "naglowek"}}
+    zakresy = []
+    for m in trafienia:
+        if m.lastgroup == "adres_ip":
+            continue
+        numer = m[m.lastgroup]
+        # W środku zdania wymagaj odrębnego nagłówka lub odesłania do tego punktu albo jego rodzica.
+        if m.lastgroup == "wyliczenie" and numer not in znane and numer.rpartition(".")[0] not in znane:
+            continue
+        zakresy.append(m.span(m.lastgroup))
+    return zakresy
 
 
 def _rozlaczne(zakresy):
-    """Wybierz najdłuższy zakres przy wspólnym początku."""
-    scalone, ostatni = [], -1
-    # Jawna etykieta transakcji rozstrzyga również zgodność formatu z numerem rachunku.
-    kolejnosc = sorted(
-        set(zakresy),
-        key=lambda x: (x[0], x[0] - x[1], x[2] != "PL_TRANSAKCJA", x[2] not in _FORMATY_JEDNOZNACZNE, x[2]),
-    )
-    for start, koniec, typ in kolejnosc:
-        if start >= ostatni:
-            scalone.append((start, koniec, typ))
-            ostatni = koniec
+    """Zachowaj pokrycie wszystkich trafień. Na części wspólnej wygrywa dłuższe."""
+    granice = {}
+    for start, koniec, typ in set(zakresy):
+        # Przy remisie preferuj etykietę transakcji, potem pozostałe reguły lokalne.
+        priorytet = (start - koniec, typ != "PL_TRANSAKCJA", typ not in _FORMATY_JEDNOZNACZNE,
+                     not typ.startswith("PL_"), start)
+        granice.setdefault(start, []).append((priorytet, koniec, typ))
+        granice.setdefault(koniec, [])
+
+    aktywne, scalone = [], []
+    poprzednie = None
+    for lewy, prawy in pairwise(sorted(granice)):
+        for trafienie in granice[lewy]:
+            heappush(aktywne, trafienie)
+        while aktywne and aktywne[0][1] <= lewy:
+            heappop(aktywne)
+        if not aktywne:
+            continue
+        trafienie = aktywne[0]
+        typ = trafienie[2]
+        if trafienie == poprzednie:
+            scalone[-1] = (scalone[-1][0], prawy, typ)
+        else:
+            scalone.append((lewy, prawy, typ))
+        poprzednie = trafienie
     return scalone
 
 
-def _wykluczenia_nlp(tekst, dokladne):
+def _wykluczenia_nlp(tekst, dokladne, numeracja):
     chronione = [m.span(m.lastgroup) for m in _NAGLOWKI.finditer(tekst)]
+    chronione.extend(numeracja)
     chronione.extend((start, koniec) for start, koniec, _ in dokladne)
     polaczone = []
     for start, koniec in sorted(chronione):
@@ -383,13 +450,10 @@ def _jest_jedna_nazwa(tekst, start, wartosc, slowa):
     return _zgodnosc_na_lamaniu(nazwa, start, slowa)
 
 
-def _czyste_zakresy(tekst, zakresy, slowa, *, nlp=False):
+def _czyste_zakresy(tekst, zakresy, slowa):
     for start, koniec, typ in zakresy:
         wartosc = tekst[start:koniec]
-        etykieta = " ".join(wartosc.casefold().split()).strip(".,:")
-        if nlp and (etykieta in _ETYKIETY_DOKUMENTU or _FORMY_PRAWNE.fullmatch(wartosc.strip())):
-            continue
-        if ETYK[typ] == "PODMIOT":
+        if ETYK.get(typ) == "PODMIOT":
             poczatek_nazwy = start + len(wartosc) - len(wartosc.lstrip())
             if _jest_jedna_nazwa(tekst, poczatek_nazwy, wartosc.strip(), slowa):
                 yield poczatek_nazwy, start + len(wartosc.rstrip()), typ
@@ -410,8 +474,14 @@ def _powtorzenia_pol(tekst, zakresy):
         for start, koniec, typ in zakresy if typ in _POWTARZANE_POLA
     }
     for typ, slowa in pola:
+        wartosc = "".join(slowa)
+        wymagany_znak = str.isalpha if typ in _POWTARZANE_NAZWY else str.isdigit
+        if len(wartosc) < 6 or not any(map(wymagany_znak, wartosc)):
+            continue
         wzorzec = r"\s+".join(map(re.escape, slowa))
         for trafienie in re.finditer(rf"(?<!\w){wzorzec}(?!\w)", tekst, re.IGNORECASE):
+            if typ == "PL_IBAN" and trafienie[0].count("\n") > 1:
+                continue
             yield trafienie.start(), trafienie.end(), typ
 
 
@@ -424,11 +494,15 @@ def pseudonimizuj(
     artefakty = analyzer.nlp_engine.process_text(tekst, "pl")
     slowa = {token.idx: token for token in artefakty.tokens if not token.is_space}
     wyniki = analyzer.analyze(
-        text=tekst, language="pl", entities=list(ETYK), score_threshold=prog, nlp_artifacts=artefakty,
+        text=tekst, language="pl", score_threshold=prog, nlp_artifacts=artefakty,
     )
-    zakresy_regul = [(r.start, r.end, r.entity_type) for r in wyniki if r.entity_type not in _TYPY_NER]
+    numeracja = _numeracja_sekcji(tekst)
+    zakresy_regul = [
+        (r.start, r.end, r.entity_type) for r in wyniki if r.entity_type not in _TYPY_NER
+        and not (r.entity_type == "IP_ADDRESS" and any(s <= r.start and r.end <= e for s, e in numeracja))
+    ]
     dokladne = _rozlaczne([*zakresy_regul, *_powtorzenia_pol(tekst, zakresy_regul)])
-    wykluczenia = _wykluczenia_nlp(tekst, dokladne)
+    wykluczenia = _wykluczenia_nlp(tekst, dokladne, numeracja)
     konce = [koniec for _, koniec in wykluczenia]
     zakresy_nlp = [(r.start, r.end, r.entity_type) for r in wyniki if r.entity_type in _TYPY_NER]
     for osoba in set(dodatkowe_osoby):
@@ -443,13 +517,13 @@ def pseudonimizuj(
     )
     scalone = sorted([
         *_czyste_zakresy(tekst, dokladne, slowa),
-        *_rozlaczne(_czyste_zakresy(tekst, nlp, slowa, nlp=True)),
+        *_rozlaczne(_czyste_zakresy(tekst, nlp, slowa)),
     ])
 
     licznik, mapa, pseudo = {}, {}, {}
 
     def tag(txt, typ):
-        et = ETYK[typ]
+        et = ETYK.get(typ, typ)
         if (et, txt) in pseudo:
             return pseudo[et, txt]
         licznik[et] = licznik.get(et, 0) + 1

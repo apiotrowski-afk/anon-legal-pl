@@ -1,19 +1,24 @@
+import os
 import re
+import tempfile
 import unittest
-from importlib.util import find_spec
+from pathlib import Path
+from unittest.mock import patch
+
+import spacy
+
+from anon_legal_pl.anonimizuj import _powtorzenia_pol, _rozlaczne, pseudonimizuj, zbuduj_analizator
 
 
-@unittest.skipUnless(find_spec("pl_core_news_md"), "Test wymaga polskiego modelu z obrazu Docker")
-class AnonymizationTest(unittest.TestCase):
+class RulesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from anon_legal_pl.anonimizuj import pseudonimizuj, zbuduj_analizator
+        with tempfile.TemporaryDirectory() as path:
+            spacy.blank("pl").to_disk(path)
+            cls.analyzer = zbuduj_analizator(path)
 
-        cls.analyzer = zbuduj_analizator("pl_core_news_md")
-        cls.pseudonymize = staticmethod(pseudonimizuj)
-
-    def mask(self, source):
-        text, mapping = self.pseudonymize(source, self.analyzer)
+    def mask(self, source, *, dodatkowe_osoby=()):
+        text, mapping = pseudonimizuj(source, self.analyzer, dodatkowe_osoby=dodatkowe_osoby)
         restored = re.sub(r"\[[A-Z_]+_\d+\]", lambda match: mapping[match[0]], text)
         self.assertEqual(restored, source)
         return text, mapping
@@ -44,8 +49,108 @@ class AnonymizationTest(unittest.TestCase):
         self.assertEqual(text.count("[TELEFON_1]"), 2)
 
     def test_public_section_number_is_not_masked_as_ip_address(self):
-        text, _ = self.mask("11.1.3.1\nTytuł ogłoszenia")
-        self.assertIn("11.1.3.1", text)
+        text, mapping = self.mask(
+            "11.1.3.1\nTytuł ogłoszenia\nW sekcji 11.1.3.1 podano adres IP: 11.1.3.1\n"
+            "Adres IP:\n11.1.3.1\nOpis: serwer"
+        )
+        self.assertTrue(text.startswith("11.1.3.1\n"))
+        self.assertIn("sekcji 11.1.3.1", text)
+        self.assertEqual(text.count("[IP_ADDRESS_1]"), 2)
+        self.assertEqual(mapping["[IP_ADDRESS_1]"], "11.1.3.1")
+        self.assertEqual(self.mask("11.1.3.1")[0], "[IP_ADDRESS_1]")
+
+    def test_embedded_list_number_confirmed_by_a_section_reference(self):
+        text, _ = self.mask(
+            "Warunki podano w pkt. 11.1.3.1.\nWarunek zostaje spełniony, jeżeli: "
+            "11.1.3.1. wykonawca potwierdzi dane, 11.1.3.1.2. złoży wniosek.\n"
+            "Adres IP: 11.1.3.1. Kolejny wpis."
+        )
+        self.assertEqual(text.count("11.1.3.1"), 3)
+        self.assertIn("Adres IP: [IP_ADDRESS_1].", text)
+
+    def test_builtin_presidio_categories_for_polish(self):
+        for label, entity, value in (
+            ("Rachunek", "IBAN_CODE", "DE89 3704 0044 0532 0130 00"),
+            ("Karta", "CREDIT_CARD", "4111 1111 1111 1111"),
+            ("Adres IP", "IP_ADDRESS", "192.0.2.41"),
+            ("URL", "URL", "https://example.org/test"),
+            ("MAC", "MAC_ADDRESS", "02:00:5e:10:00:00"),
+            ("UUID", "UUID", "123e4567-e89b-42d3-a456-426614174000"),
+        ):
+            with self.subTest(entity=entity):
+                text, mapping = self.mask(f"{label}: {value}")
+                self.assertEqual(mapping[f"[{entity}_1]"], value)
+                self.assertNotIn(value, text)
+
+    def test_builtin_email_validates_the_domain_offline(self):
+        value = "test'123@example.org"
+        with patch("requests.Session.send") as send:
+            text, mapping = self.mask(value)
+        send.assert_not_called()
+        self.assertEqual(mapping[text], value)
+
+    def test_house_number_on_next_line(self):
+        for line_break in ("\n", "\r\n  "):
+            with self.subTest(line_break=line_break):
+                text, mapping = self.mask(f"ul. Kwiatowa{line_break}12A/3")
+                self.assertEqual(text, f"[ULICA_1]{line_break}[ULICA_2]")
+                self.assertEqual(mapping["[ULICA_2]"], "12A/3")
+
+    def test_overlapping_registration_and_account(self):
+        account = "12 1111 2222 3333 4444 5555 6666"
+        text, mapping = self.mask(f"Nr wpisu: WA {account}\nRachunek: {account}")
+        self.assertIn("[NR_WPISU_1] [RACHUNEK_1]", text)
+        self.assertEqual(text.count("[RACHUNEK_1]"), 2)
+        self.assertEqual(mapping["[RACHUNEK_1]"], account)
+
+    def test_document_label_and_bielik_value_with_the_same_spelling(self):
+        text, _ = self.mask("Bank: Bank\nNazwisko: Bank", dodatkowe_osoby=["Bank"])
+        self.assertTrue(text.startswith("Bank: ["))
+        self.assertEqual(text.count("Bank"), 1)
+        authority = "Krajowej Izby Odwoławczej"
+        text, _ = self.mask(f"Prezes {authority}\nDotyczy {authority}.", dodatkowe_osoby=[authority])
+        self.assertTrue(text.startswith(f"Prezes {authority}\n"))
+        self.assertEqual(text.count(authority), 1)
+
+    def test_short_operation_id_leaves_dates_and_amounts_visible(self):
+        for short in ("1", "12", "AB123.", "TESTOWY", "ABCDEF..1"):
+            with self.subTest(short=short):
+                text, mapping = self.mask(f"Identyfikator operacji: {short}\nData: 12.05.2025\nKwota: 12 zł")
+                self.assertFalse(any(tag.startswith("[NR_TRANSAKCJI_") for tag in mapping))
+                self.assertIn("12.05.2025", text)
+                self.assertIn("12 zł", text)
+        text, _ = self.mask("Numer transakcji: AB-123. Powtórzenie: AB-123.")
+        self.assertEqual(text.count("[NR_TRANSAKCJI_1]"), 2)
+
+    def test_date_with_abbreviation_is_not_a_case_number(self):
+        text, mapping = self.mask("Pismo z dn.12.05.2025 dotyczy TEST.12.05.2099.")
+        self.assertIn("dn.12.05.2025", text)
+        self.assertEqual(mapping["[NR_SPRAWY_1]"], "TEST.12.05.2099")
+
+    def test_numeric_column_is_not_an_unlabelled_account(self):
+        groups = "12 1111 2222 3333 4444 5555 6666"
+        column = "\n".join(groups.split())
+        text, mapping = self.mask(f"Rachunek: {groups}\nKolumna\n{column}")
+        self.assertEqual(mapping["[RACHUNEK_1]"], groups)
+        self.assertTrue(text.endswith(column))
+        wrapped = groups.replace(" 3333", "\n3333")
+        text, mapping = self.mask(wrapped)
+        self.assertEqual(list(mapping.values()), wrapped.splitlines())
+        self.assertEqual(text, "[RACHUNEK_1]\n[RACHUNEK_2]")
+
+    def test_quoted_title_stops_at_its_closing_quote(self):
+        title = "Dostawa makiet testowych"
+        for label in ("pn.", "Tytuł zamówienia:"):
+            for left, right in (("„", "”"), ("„", "“"), ("„", '"'), ('"', '"'), ("“", "”"), ("«", "»")):
+                with self.subTest(label=label, left=left, right=right):
+                    text, mapping = self.mask(f"{label} {left}{title}{right} oraz „drugi opis”.")
+                    self.assertEqual(mapping["[TYTUL_ZAMOWIENIA_1]"], title)
+                    self.assertIn(f"{left}[TYTUL_ZAMOWIENIA_1]{right} oraz „drugi opis”", text)
+
+    def test_unclosed_title_keeps_the_following_field(self):
+        text, mapping = self.mask('Tytuł zamówienia: „Dostawa makiet\nOpis: odrębne pole”')
+        self.assertEqual(mapping["[TYTUL_ZAMOWIENIA_1]"], "Dostawa makiet")
+        self.assertIn("\nOpis: odrębne pole”", text)
 
     def test_transaction_number_uses_the_same_marker_in_both_fields(self):
         text, mapping = self.mask(
@@ -137,7 +242,6 @@ class AnonymizationTest(unittest.TestCase):
     def test_wrapped_company_name_keeps_one_marker(self):
         examples = (
             ("adres do korespondencji: ", "Kancelaria Przykład Spółka z ograniczoną\nodpowiedzialnością"),
-            ("Odwołujący:\n", "Przykładowe Biuro\nTechnologiczne Spółka Akcyjna"),
             ("Zamawiający:\n", "Wzorcowe Usługi sp. z\r\n  o.o."),
         )
         for label, name in examples:
@@ -253,14 +357,14 @@ class AnonymizationTest(unittest.TestCase):
     def test_case_numbers_from_expected_fields(self):
         for source, value in (
             ("Numer wewnętrzny: ABC-042.11", "ABC-042.11"),
-            ("Numer wewnętrzny:\nV.ROZ.2710.125.2025", "V.ROZ.2710.125.2025"),
-            ("WPIS OD ODW., ZAM: ZESPÓŁ SZKÓŁ, ZSCKR/822/2025, BUDOWA DR. POŻAR.", "ZSCKR/822/2025"),
+            ("Numer wewnętrzny:\nXX.TEST.9999.001.2099", "XX.TEST.9999.001.2099"),
+            ("WPIS TESTOWY, FIKCJA/0001/2099, MAKIETA PLANETY TESTOWEJ", "FIKCJA/0001/2099"),
         ):
             with self.subTest(source=source):
                 text, mapping = self.mask(source)
                 self.assertIn("[NR_SPRAWY_1]", text)
                 self.assertEqual(mapping["[NR_SPRAWY_1]"], value)
-        text, mapping = self.mask("Dokumentacja: https://example.org/ARCH/822/2025")
+        text, mapping = self.mask("Dokumentacja: https://example.org/TEST/0001/2099")
         self.assertFalse(any(tag.startswith("[NR_SPRAWY_") for tag in mapping))
 
     def test_short_account_number_requires_a_label(self):
@@ -290,3 +394,35 @@ class AnonymizationTest(unittest.TestCase):
 
         _, mapping = self.mask("Numer transakcji: brak danych\nData transakcji: 2025-10-09")
         self.assertFalse(any(tag.startswith("[NR_TRANSAKCJI_") for tag in mapping))
+
+
+class SpacyIntegrationTest(RulesTest):
+    @classmethod
+    def setUpClass(cls):
+        model = os.environ.get("SPACY_MODEL", "pl_core_news_lg")
+        if not (spacy.util.is_package(model) or Path(model).exists()):
+            raise unittest.SkipTest(f"Brak modelu {model}")
+        cls.analyzer = zbuduj_analizator(model)
+
+    def test_grammatical_agreement_confirms_a_wrapped_name(self):
+        name = "Przykładowe Biuro\nTechnologiczne Spółka Akcyjna"
+        text, mapping = self.mask(f"Odwołujący:\n{name}, ul. Pogodna 17")
+        self.assertIn("Odwołujący:\n[PODMIOT_1], [ULICA_1]", text)
+        self.assertEqual(mapping["[PODMIOT_1]"], name)
+
+
+class SpanTest(unittest.TestCase):
+    def test_contained_crossing_and_adjacent_spans(self):
+        spans = [(1, 5, "A"), (2, 3, "B"), (4, 10, "C"), (8, 12, "D"), (12, 15, "D")]
+        expected = [(1, 4, "A"), (4, 10, "C"), (10, 12, "D"), (12, 15, "D")]
+        self.assertEqual(_rozlaczne(spans), expected)
+        self.assertEqual(_rozlaczne(reversed(spans)), expected)
+
+    def test_repeats_require_a_distinctive_value(self):
+        for entity, value in (
+            ("PL_NUMER_SPRAWY", "T-1"), ("PL_TRANSAKCJA", "12"),
+            ("PL_TRANSAKCJA", "TESTOWY"), ("PL_TYTUL_ZAMOWIENIA", "Kot"),
+        ):
+            with self.subTest(entity=entity, value=value):
+                spans = [(0, len(value), entity)]
+                self.assertEqual(list(_powtorzenia_pol(f"{value} oraz {value}", spans)), [])

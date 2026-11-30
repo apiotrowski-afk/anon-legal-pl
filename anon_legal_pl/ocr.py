@@ -1,4 +1,3 @@
-# Modified for Odwołania2JSON. Upstream: anon-legal-pl, Apache-2.0.
 """
 Lokalna ekstrakcja tekstu z PDF przez funkcję pdf_na_tekst().
 
@@ -6,7 +5,7 @@ Strona z warstwą tekstową -> czytana wprost (sam PyMuPDF, bez Tesseractu).
 Strona-skan               -> OCR przez Tesseract (język polski).
 Skan obrócony             -> auto-wykrycie orientacji (OSD) i obrót przed OCR.
 
-Zależności: pip install pymupdf            (PDF natywny — wystarczy)
+Zależności: pip install "PyMuPDF>=1.24.3"  (PDF natywny — wystarczy)
             pip install pytesseract pillow  + Tesseract z danymi 'pol' i 'osd' (skany)
 
 """
@@ -58,7 +57,10 @@ def pdf_na_tekst(path, dpi=300, prog_tekstu=30):
     """Zwraca tekst z PDF. Strony z warstwą tekstową wprost, skany przez OCR
     (z auto-korektą orientacji). Rzuca RuntimeError z czytelnym komunikatem,
     gdy skan wymaga OCR, a brak narzędzi."""
-    import pymupdf
+    try:
+        import pymupdf
+    except ImportError as e:
+        raise RuntimeError('Odczyt PDF wymaga pakietu PyMuPDF>=1.24.3.') from e
     czesci = []
     with pymupdf.open(path) as doc:
         for i, page in enumerate(doc, 1):

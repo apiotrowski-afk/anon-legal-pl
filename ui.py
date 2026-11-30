@@ -11,15 +11,14 @@ Uruchomienie (w aktywnym venv, w folderze ze skryptami):
   streamlit run ui.py
 """
 import os, re, json, tempfile
+from importlib.util import find_spec
 import streamlit as st
 from anon_legal_pl.anonimizuj import pseudonimizuj, zbuduj_analizator
 from anonimizuj import bielik_dopnij, wczytaj
 
-try:
-    from ocr import pdf_na_tekst
-    PDF_OK = True
-except Exception:
-    PDF_OK = False
+from anon_legal_pl.ocr import pdf_na_tekst
+
+PDF_OK = find_spec("pymupdf") is not None
 
 st.set_page_config(page_title="Anonimizacja akt", layout="wide")
 
@@ -49,7 +48,7 @@ with st.sidebar:
         bielik_model = st.text_input("Model Ollama",
                                      "SpeakLeash/bielik-11b-v2.3-instruct:Q4_K_M")
     if not PDF_OK:
-        st.info("PDF wyłączony — brak PyMuPDF. Włącz: pip install pymupdf")
+        st.info('Aby wczytywać PDF-y, zainstaluj pakiet poleceniem pip install "PyMuPDF>=1.24.3".')
 
 typy = ["txt", "docx"] + (["pdf"] if PDF_OK else [])
 pliki = st.file_uploader("Wrzuć pliki (" + ", ".join("." + t for t in typy) + ")",
