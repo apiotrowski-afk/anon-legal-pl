@@ -55,7 +55,19 @@ _IBAN_PL = (
     rf"|{_PO_ETYKIECIE_RACHUNKU}(?:PL{_ODSTEP})?"
     rf"\d(?:{_ODSTEP}\d){{23}}(?!\w|{_ODSTEP}\d)"
 )
-_TED = rf"(?<![\w/-])(?:\d{{6,8}}{_DYZYWIZ}20\d{{2}}|20\d{{2}}\s*/\s*S\s*\d{{1,3}}\s*{_DYZYWIZ}\s*\d{{6,8}})(?![\w/-])"
+_PRZED_NUMEREM_TED = (
+    r"\b(?:(?:numer\s+ogłoszenia\s+)?TED(?:\s+nr\.?)?|numer\s+publikacji\s+ogłoszenia"
+    r"|(?:numer\s+)?ogłoszenia\s+w\s+Dzienniku\s+Urzędowym\s+(?:UE|Unii\s+Europejskiej))"
+    rf"(?=[\s:]){_ODSTEP}:?{_ODSTEP}"
+)
+# Krótkie numery bez zer wiodących mogą przypominać miesiąc i rok lub zakres lat.
+_TED = (
+    rf"(?<![\w/-])(?:\d{{6,8}}{_DYZYWIZ}20\d{{2}}"
+    rf"|(?<={_PRZED_NUMEREM_TED})[1-9]\d{{0,4}}{_DYZYWIZ}20\d{{2}}"
+    rf"|20\d{{2}}\s*/\s*S\s*\d{{1,3}}\s*{_DYZYWIZ}\s*\d{{1,8}})(?![\w/-])"
+)
+# Powtórzenie bez etykiety nie może być fragmentem daty ani zakresem lat.
+_POWTORZENIE_TED = re.compile(rf"(?!(?:19|20)\d{{2}}{_DYZYWIZ})[1-9]\d{{2,4}}{_DYZYWIZ}20\d{{2}}")
 _BZP = r"(?<![\w/-])20\d{2}\s*/\s*BZP\s*\d{8}(?:\s*/\s*\d{2}(?:\s*/\s*P)?)?(?![\w/-])"
 _KOD_SPRAWY = r"(?=[A-Z0-9./-]*\d)[A-Z][A-Z0-9]*(?:[./-][A-Z0-9]+)+"
 _ETYKIETA_SPRAWY = (
@@ -99,7 +111,8 @@ _LACZNIK_FIRMY = r"(?-i:i|w|we|im\.|dr\.|prof\.)"
 _CZESC_NAZWY = rf"(?:{_LACZNIK_FIRMY}|{_SLOWO_FIRMY})"
 _NAZWA_FIRMY = rf"{_SLOWO_FIRMY}(?:\s+{_CZESC_NAZWY}){{0,9}}\s+{_FORMA_PRAWNA}"
 _NAZWA_URZEDU = (
-    rf"(?-i:Gmina|Powiat|Miasto|Centrum|Szpital|Zarząd|Zakład|Urząd|(?:Państwowa\s+)?Akademia|Uniwersytet|Politechnika)"
+    r"(?-i:Gmina|Powiat|Miasto|Centrum|Szpital|Zarząd|Zakład|Urząd|Uniwersytet|Politechnika"
+    r"|(?:Państwowa\s+)?Akademia|(?:Państwową\s+)?Akademię)"
     rf"(?:\s+{_CZESC_NAZWY}){{0,9}}\s+{_SLOWO_FIRMY}"
 )
 _NAZWA_JDG = (
@@ -269,7 +282,7 @@ _SAMODZIELNY_PODMIOT = re.compile(
     re.IGNORECASE,
 )
 _POWTARZANE_NAZWY = {"PL_TYTUL_ZAMOWIENIA", "PL_FIRMA"}
-_POWTARZANE_POLA = _POWTARZANE_NAZWY | {"PL_NUMER_SPRAWY", "PL_NIP", "PL_TRANSAKCJA", "PL_IBAN"}
+_POWTARZANE_POLA = _POWTARZANE_NAZWY | {"PL_NUMER_SPRAWY", "PL_NIP", "PL_TRANSAKCJA", "PL_IBAN", "PL_TED"}
 _FORMATY_JEDNOZNACZNE = {"PL_IBAN", "PL_TED", "PL_BZP", "PL_TRANSAKCJA", "PL_WPIS_ZAWODOWY"}
 _ETYKIETY_DOKUMENTU = (
     r"adw\.?|adwokat|adres(?:[ \t]+IP)?|bank|e-?mail|fax|KIO|MAC|UUID|URL|IP|numer|odwołującego|odwołującemu"
@@ -282,6 +295,7 @@ _NAGLOWKI = re.compile(
     rf"|{_ETYKIETA_SPRAWY}|{_ETYKIETA_TRANSAKCJI}|{_ETYKIETA_RACHUNKU}"
     r"|numer (?:publikacji )?ogłoszenia|KRS|NIP|REGON|miejscowość)(?:[ \t]*:|(?=[ \t]*\r?$)))"
     rf"|(?:^|(?<=[,;|]))[ \t]*(?P<etykieta>(?:{_ETYKIETY_DOKUMENTU})[ \t]*:)"
+    rf"|(?:^|(?<=[,;|]))[ \t]*(?P<etykieta_ted>{_PRZED_NUMEREM_TED})(?=\d)"
     rf"|^[ \t]*(?P<tytul_dokumentu>{_TYTUL_DOKUMENTU}){_KONIEC_NAGLOWKA}"
     r"|^[ \t]*(?P<adresat>(?:do[ \t]+)?prezesa?[ \t]+krajowej izby odwoławczej)[ \t]*\r?$",
     re.IGNORECASE | re.MULTILINE,
@@ -477,6 +491,8 @@ def _powtorzenia_pol(tekst, zakresy):
         wartosc = "".join(slowa)
         wymagany_znak = str.isalpha if typ in _POWTARZANE_NAZWY else str.isdigit
         if len(wartosc) < 6 or not any(map(wymagany_znak, wartosc)):
+            continue
+        if typ == "PL_TED" and not _POWTORZENIE_TED.fullmatch(wartosc):
             continue
         wzorzec = r"\s+".join(map(re.escape, slowa))
         for trafienie in re.finditer(rf"(?<!\w){wzorzec}(?!\w)", tekst, re.IGNORECASE):

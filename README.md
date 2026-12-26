@@ -53,7 +53,11 @@ analizator = zbuduj_analizator("pl_core_news_lg")
 tekst, mapa = pseudonimizuj(pdf_na_tekst("akta.pdf"), analizator)
 ```
 
-Reguły rozpoznają m.in. polskie telefony z etykietą, KRS, numery wpisów zawodowych i numery transakcji w formacie `CEN` oraz 13 cyfr i identyfikatory w innych formatach pod etykietami transakcji lub operacji. Powtórzenia tego samego numeru transakcji dostają ten sam znacznik. Reguły maskują tytuły zamówień, numery spraw z etykietą wielowierszową, numery BZP oraz oba zapisy TED. Rachunki krajowe mogą występować z prefiksem `PL` albo bez niego, również z podziałem na wiersze. Przy etykiecie rachunku maskujemy także 24-cyfrowy zapis z materiałów UZP. Adres KIO jest maskowany według tych samych zasad co pozostałe adresy.
+Reguły rozpoznają m.in. polskie telefony z etykietą, KRS, numery wpisów zawodowych i numery transakcji w formacie `CEN` oraz 13 cyfr i identyfikatory w innych formatach pod etykietami transakcji lub operacji. Powtórzenia tego samego numeru transakcji dostają ten sam znacznik.
+
+Reguły maskują tytuły zamówień, numery spraw z etykietą wielowierszową i numery BZP. Rozpoznają numery TED w formatach `009398-2099` i `2099/S 001-9398`. Przy etykiecie TED rozpoznają też krótsze numery bez zer wiodących, np. `TED: 9398-2099`. Powtórzenia dostają ten sam znacznik. Jeśli zapis może oznaczać datę lub zakres lat, każde wystąpienie wymaga etykiety.
+
+Rachunki krajowe mogą występować z prefiksem `PL` albo bez niego, również z podziałem na wiersze. Reguły maskują też 24-cyfrowe ciągi przy etykiecie rachunku. Adres KIO jest maskowany według tych samych zasad co pozostałe adresy.
 
 **CLI:**
 ```bash

@@ -28,7 +28,7 @@ class RulesTest(unittest.TestCase):
             "Odwołujący:\nPrzykładowa Firma sp. z o.o.\n"
             "ul. Nowe Ogrody 17A, 80-001 Gdańsk\n"
             "KRS: 0000123456, tel. +48 58 123 45 67, e-mail: kontakt@example.org\n"
-            "Data wniesienia: 21.11.2026\nNr klienta\n987654\nnumer telefonu +48 58 123 45 67."
+            "Data wniesienia: 01.02.2099\nNr klienta\n987654\nnumer telefonu +48 58 123 45 67."
         )
         text, mapping = self.mask(source)
 
@@ -44,7 +44,7 @@ class RulesTest(unittest.TestCase):
             with self.subTest(tag=tag):
                 self.assertEqual(mapping[f"[{tag}_1]"], value)
                 self.assertNotIn(value, text)
-        for label in ("Odwołujący:", "KRS:", "tel.", "e-mail:", "21.11.2026"):
+        for label in ("Odwołujący:", "KRS:", "tel.", "e-mail:", "01.02.2099"):
             self.assertIn(label, text)
         self.assertEqual(text.count("[TELEFON_1]"), 2)
 
@@ -98,7 +98,7 @@ class RulesTest(unittest.TestCase):
 
     def test_overlapping_registration_and_account(self):
         account = "12 1111 2222 3333 4444 5555 6666"
-        text, mapping = self.mask(f"Nr wpisu: WA {account}\nRachunek: {account}")
+        text, mapping = self.mask(f"Nr wpisu: TEST {account}\nRachunek: {account}")
         self.assertIn("[NR_WPISU_1] [RACHUNEK_1]", text)
         self.assertEqual(text.count("[RACHUNEK_1]"), 2)
         self.assertEqual(mapping["[RACHUNEK_1]"], account)
@@ -115,16 +115,16 @@ class RulesTest(unittest.TestCase):
     def test_short_operation_id_leaves_dates_and_amounts_visible(self):
         for short in ("1", "12", "AB123.", "TESTOWY", "ABCDEF..1"):
             with self.subTest(short=short):
-                text, mapping = self.mask(f"Identyfikator operacji: {short}\nData: 12.05.2025\nKwota: 12 zł")
+                text, mapping = self.mask(f"Identyfikator operacji: {short}\nData: 12.05.2099\nKwota: 12 zł")
                 self.assertFalse(any(tag.startswith("[NR_TRANSAKCJI_") for tag in mapping))
-                self.assertIn("12.05.2025", text)
+                self.assertIn("12.05.2099", text)
                 self.assertIn("12 zł", text)
         text, _ = self.mask("Numer transakcji: AB-123. Powtórzenie: AB-123.")
         self.assertEqual(text.count("[NR_TRANSAKCJI_1]"), 2)
 
     def test_date_with_abbreviation_is_not_a_case_number(self):
-        text, mapping = self.mask("Pismo z dn.12.05.2025 dotyczy TEST.12.05.2099.")
-        self.assertIn("dn.12.05.2025", text)
+        text, mapping = self.mask("Pismo z dn.12.05.2099 dotyczy TEST.12.05.2099.")
+        self.assertIn("dn.12.05.2099", text)
         self.assertEqual(mapping["[NR_SPRAWY_1]"], "TEST.12.05.2099")
 
     def test_numeric_column_is_not_an_unlabelled_account(self):
@@ -163,11 +163,11 @@ class RulesTest(unittest.TestCase):
 
     def test_professional_registrations_are_masked(self):
         text, mapping = self.mask(
-            "adw. Anna Kowalska (nr wpisu na listę: WA 12345)\n"
-            "r. pr. Jan Nowak (numer wpisu na listę radców prawnych: GD-67890)"
+            "adw. Anna Kowalska (nr wpisu na listę: TEST 00001)\n"
+            "r. pr. Jan Nowak (numer wpisu na listę radców prawnych: TEST-00002)"
         )
-        self.assertEqual(mapping["[NR_WPISU_1]"], "WA 12345")
-        self.assertEqual(mapping["[NR_WPISU_2]"], "GD-67890")
+        self.assertEqual(mapping["[NR_WPISU_1]"], "TEST 00001")
+        self.assertEqual(mapping["[NR_WPISU_2]"], "TEST-00002")
         self.assertIn("nr wpisu na listę: [NR_WPISU_1]", text)
         self.assertIn("numer wpisu na listę radców prawnych: [NR_WPISU_2]", text)
 
@@ -185,9 +185,9 @@ class RulesTest(unittest.TestCase):
 
     def test_procurement_fields_are_masked_at_each_occurrence(self):
         text, mapping = self.mask(
-            "pn. „Dostawa usług\nserwisowania urządzeń” nr referencyjny sprawy: ABC.447.2026\n"
-            "Numer ogłoszenia w Dzienniku Urzędowym UE: 999512-2026\n"
-            "Powtórzenie: Dostawa usług serwisowania urządzeń; ABC.447.2026; 999512-2026."
+            "pn. „Dostawa usług\nserwisowania urządzeń” nr referencyjny sprawy: TEST.002.2099\n"
+            "Numer ogłoszenia w Dzienniku Urzędowym UE: 000001-2099\n"
+            "Powtórzenie: Dostawa usług serwisowania urządzeń; TEST.002.2099; 000001-2099."
         )
         self.assertEqual(text.count("[NR_SPRAWY_1]"), 2)
         self.assertEqual(text.count("[NR_TED_1]"), 2)
@@ -216,20 +216,42 @@ class RulesTest(unittest.TestCase):
 
     def test_extended_notice_numbers_and_multiline_case_label(self):
         text, mapping = self.mask(
-            "nr referencyjny\nsprawy: MCLM/ZP/07/2026\n"
-            "Numer ogłoszenia TED: 2026/S\n111-999512\n"
-            "Numer ogłoszenia BZP: 2026/BZP\n00999555/01\n"
-            "W przetargu MCLM/ZP/07/2026 oraz DI.579.2026."
+            "nr referencyjny\nsprawy: TEST/ZP/01/2099\n"
+            "Numer ogłoszenia TED: 2099/S\n001-000001\n"
+            "Numer ogłoszenia BZP: 2099/BZP\n00000001/01\n"
+            "W przetargu TEST/ZP/01/2099 oraz TEST.001.2099."
         )
         self.assertEqual(text.count("[NR_SPRAWY_1]"), 2)
-        self.assertEqual(mapping["[NR_SPRAWY_2]"], "DI.579.2026")
+        self.assertEqual(mapping["[NR_SPRAWY_2]"], "TEST.001.2099")
         self.assertIn("[NR_TED_1]\n[NR_TED_2]", text)
         self.assertIn("[NR_BZP_1]\n[NR_BZP_2]", text)
+
+    def test_short_ted_number_and_dates(self):
+        dates = "01-02-2099, 2099-02-01, 02-2099, 2098–2099"
+        for label in ("TED:", "TED nr.", "Numer ogłoszenia w Dzienniku Urzędowym UE:"):
+            with self.subTest(label=label):
+                text, mapping = self.mask(
+                    f"{label} 9398-2099\nData publikacji: {dates}\n"
+                    "Powtórzenie: 9398-2099\n"
+                    "Ogłoszenie: 2099/S 001-9398"
+                )
+                self.assertIn(f"{label} [NR_TED_1]", text)
+                self.assertEqual(text.count("[NR_TED_1]"), 2)
+                self.assertEqual(mapping["[NR_TED_1]"], "9398-2099")
+                self.assertEqual(mapping["[NR_TED_2]"], "2099/S 001-9398")
+                self.assertIn(dates, text)
+
+    def test_ambiguous_short_ted_number_needs_a_label_at_each_occurrence(self):
+        for value, date in (("12-2099", "31-12-2099"), ("2098–2099", "2098–2099")):
+            with self.subTest(value=value):
+                text, mapping = self.mask(f"Numer publikacji ogłoszenia: {value}\nOkres: {date}")
+                self.assertEqual(mapping["[NR_TED_1]"], value)
+                self.assertIn(f"Okres: {date}", text)
 
     def test_protect_labels_and_distinguish_payment_title(self):
         text, mapping = self.mask(
             "Zamawiający:\nPrzykładowa Firma Spółka z ograniczoną\nodpowiedzialnością\n"
-            "2.1. Treść\nTytuł: opłata skarbowa w przetargu DI.579.2026 CEN2612345678901\n"
+            "2.1. Treść\nTytuł: opłata skarbowa w przetargu TEST.001.2099 CEN2612345678901\n"
             "Numer referencyjny\nCEN2612345678901"
         )
         self.assertIn("Zamawiający:\n[PODMIOT_1]\n2.1.", text)
@@ -300,13 +322,13 @@ class RulesTest(unittest.TestCase):
     def test_wrapped_sole_trader_name_after_business_label_gets_one_marker(self):
         for name in ("WZOR-TECH\nMaria Kowalska", "WZOR-TECH Maria\nKowalska"):
             with self.subTest(name=name):
-                text, mapping = self.mask(f"prowadząca działalność pod firmą {name}, NIP: 0000000001")
+                text, mapping = self.mask(f"prowadząca działalność pod firmą {name}, NIP: 0000000007")
                 self.assertIn("pod firmą [PODMIOT_1], NIP: [NIP_1]", text)
                 self.assertEqual(mapping["[PODMIOT_1]"], name)
 
     def test_wrapped_sole_trader_name_in_offer_table_requires_corroboration(self):
         name = "WZOR-TECH Maria\nKowalska"
-        row = f"1\n{name}\nPoznań /\n0000000001"
+        row = f"1\n{name}\nTestowo /\n0000000007"
         source = "Odwołujący: WZOR-TECH Maria Kowalska\n" + row
         text, mapping = self.mask(source)
         self.assertIn("1\n[PODMIOT_2]\n", text)
@@ -330,12 +352,12 @@ class RulesTest(unittest.TestCase):
 
     def test_legal_registration_and_tax_identifier_in_offer_table(self):
         text, mapping = self.mask(
-            "nr wpisu na listę: KR/Adw/1987\n"
-            "Poznań /\n0000000001\n201 999,00 PLN"
+            "nr wpisu na listę: TEST/Adw/0001\n"
+            "Testowo /\n0000000007\n123 456,78 PLN"
         )
-        self.assertEqual(mapping["[NR_WPISU_1]"], "KR/Adw/1987")
-        self.assertEqual(mapping["[NIP_1]"], "0000000001")
-        self.assertIn("201 999,00 PLN", text)
+        self.assertEqual(mapping["[NR_WPISU_1]"], "TEST/Adw/0001")
+        self.assertEqual(mapping["[NIP_1]"], "0000000007")
+        self.assertIn("123 456,78 PLN", text)
 
     def test_public_entity_name_includes_patron_and_location(self):
         text, mapping = self.mask(
@@ -346,17 +368,20 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(mapping["[PODMIOT_1]"], "Szpital Miejski im. dr. Jana Kowalskiego w Zielonej Górze")
 
     def test_multiple_public_institutions_in_procurement_description(self):
-        text, mapping = self.mask(
-            "prowadzonym przez Państwowa Akademia Nauk Stosowanych w Zielonym Mieście "
-            "oraz Szpital Miejski im. dr. Jana Kowalskiego w Zielonym Mieście, a w szczególności do:"
-        )
-        self.assertIn("przez [PODMIOT_1] oraz [PODMIOT_2],", text)
-        self.assertEqual(mapping["[PODMIOT_1]"], "Państwowa Akademia Nauk Stosowanych w Zielonym Mieście")
-        self.assertEqual(mapping["[PODMIOT_2]"], "Szpital Miejski im. dr. Jana Kowalskiego w Zielonym Mieście")
+        hospital = "Szpital Miejski im. dr. Jana Kowalskiego w Zielonym Mieście"
+        for prefix, academy in (
+            ("Zamawiający:", "Państwowa Akademia Nauk Stosowanych w Zielonym Mieście"),
+            ("prowadzonym przez", "Państwową Akademię Nauk Stosowanych w Zielonym Mieście"),
+        ):
+            with self.subTest(prefix=prefix):
+                text, mapping = self.mask(f"{prefix} {academy} oraz {hospital}, a w szczególności do:")
+                self.assertIn(f"{prefix} [PODMIOT_1] oraz [PODMIOT_2],", text)
+                self.assertEqual(mapping["[PODMIOT_1]"], academy)
+                self.assertEqual(mapping["[PODMIOT_2]"], hospital)
 
     def test_case_numbers_from_expected_fields(self):
         for source, value in (
-            ("Numer wewnętrzny: ABC-042.11", "ABC-042.11"),
+            ("Numer wewnętrzny: TEST-001.01", "TEST-001.01"),
             ("Numer wewnętrzny:\nXX.TEST.9999.001.2099", "XX.TEST.9999.001.2099"),
             ("WPIS TESTOWY, FIKCJA/0001/2099, MAKIETA PLANETY TESTOWEJ", "FIKCJA/0001/2099"),
         ):
@@ -382,17 +407,17 @@ class RulesTest(unittest.TestCase):
         self.assertFalse(any(tag.startswith("[RACHUNEK_") for tag in mapping))
 
     def test_labelled_transactions_outside_cen(self):
-        for number in ("ABX-264021-45", "OP/2025/0054.v2", "12111122223333444455556666"):
+        for number in ("TEST-000001-01", "TEST/2099/0001.v2", "12111122223333444455556666"):
             with self.subTest(number=number):
                 text, mapping = self.mask(f"Tytuł przelewu: opłata {number}\nNumer transakcji:\n{number}")
                 self.assertEqual(text.count("[NR_TRANSAKCJI_1]"), 2)
                 self.assertEqual(mapping["[NR_TRANSAKCJI_1]"], number)
 
-        text, mapping = self.mask("Identyfikator operacji: OPS.123/45")
+        text, mapping = self.mask("Identyfikator operacji: TEST.001/01")
         self.assertIn("Identyfikator operacji: [NR_TRANSAKCJI_1]", text)
-        self.assertEqual(mapping["[NR_TRANSAKCJI_1]"], "OPS.123/45")
+        self.assertEqual(mapping["[NR_TRANSAKCJI_1]"], "TEST.001/01")
 
-        _, mapping = self.mask("Numer transakcji: brak danych\nData transakcji: 2025-10-09")
+        _, mapping = self.mask("Numer transakcji: brak danych\nData transakcji: 2099-01-02")
         self.assertFalse(any(tag.startswith("[NR_TRANSAKCJI_") for tag in mapping))
 
 
