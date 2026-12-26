@@ -37,7 +37,7 @@ pip install presidio-analyzer spacy python-docx
 python -m spacy download pl_core_news_lg
 
 # OCR (skany PDF) — opcjonalnie:
-pip install pymupdf pytesseract pillow
+pip install "PyMuPDF>=1.24.3" pytesseract pillow
 #  + Tesseract z danymi 'pol' i 'osd' (Windows: build UB-Mannheim; Linux: apt install tesseract-ocr tesseract-ocr-pol)
 
 # UI (opcjonalnie):
@@ -49,6 +49,24 @@ pip install streamlit
 Lub: `pip install -r requirements.txt`.
 
 ## Użycie
+
+**API Pythona**
+
+Zainstaluj pakiet z tego repozytorium poleceniem `pip install '.[pdf]'`. Model spaCy oraz Tesseract instaluj osobno. Pakiet udostępnia funkcje odczytu całego PDF-a i podstawiania znaczników wraz z mapą.
+
+```python
+from anon_legal_pl.anonimizuj import pseudonimizuj, zbuduj_analizator
+from anon_legal_pl.ocr import pdf_na_tekst
+
+analizator = zbuduj_analizator("pl_core_news_lg")
+tekst, mapa = pseudonimizuj(pdf_na_tekst("akta.pdf"), analizator)
+```
+
+Reguły rozpoznają m.in. polskie telefony z etykietą, KRS, numery wpisów zawodowych i numery transakcji w formacie `CEN` oraz 13 cyfr i identyfikatory w innych formatach pod etykietami transakcji lub operacji. Powtórzenia tego samego numeru transakcji dostają ten sam znacznik.
+
+Reguły maskują tytuły zamówień, numery spraw z etykietą wielowierszową i numery BZP. Rozpoznają numery TED w formatach `009398-2099` i `2099/S 001-9398`. Przy etykiecie TED rozpoznają też krótsze numery bez zer wiodących, np. `TED: 9398-2099`. Powtórzenia dostają ten sam znacznik. Jeśli zapis może oznaczać datę lub zakres lat, każde wystąpienie wymaga etykiety.
+
+Rachunki krajowe mogą występować z prefiksem `PL` albo bez niego, również z podziałem na wiersze. Reguły maskują też 24-cyfrowe ciągi przy etykiecie rachunku. Adres KIO jest maskowany według tych samych zasad co pozostałe adresy.
 
 **CLI:**
 ```bash
@@ -64,6 +82,10 @@ streamlit run ui.py
 ```
 
 > Ścieżka do Tesseracta: ustaw `TESSERACT_CMD` (env), albo zostaw domyślną (Windows). Na Linux/macOS `tesseract` w PATH wystarcza.
+
+## Testy
+
+`python -m unittest` sprawdza reguły, wbudowane rozpoznawacze Presidio i odwracalność mapy bez pobierania modelu. Jeśli w środowisku jest zainstalowany `pl_core_news_lg`, uruchamia także testy z tym modelem. Inny zainstalowany model można wybrać poleceniem `SPACY_MODEL=pl_core_news_md python -m unittest`.
 
 ## Built on / Stack
 

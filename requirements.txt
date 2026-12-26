@@ -1,12 +1,13 @@
 # Rdzeń anonimizacji
 presidio-analyzer
+tldextract
 spacy>=3.4
 python-docx
 # Model spaCy PL — instaluj osobno:
 #   python -m spacy download pl_core_news_lg
 
 # OCR (skany PDF) — opcjonalne
-pymupdf
+PyMuPDF>=1.24.3
 pytesseract
 pillow
 
